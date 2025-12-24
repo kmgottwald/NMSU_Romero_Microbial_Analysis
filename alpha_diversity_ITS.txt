@@ -1,0 +1,265 @@
+### alpha-diversity (ITS) ###
+# Starting point: non-filtered, rarefied ASV table
+# calculate Shannon and Simpson diversity
+# Will slightly uneven sample sizes in treatments after rarefying impact these analyses?
+
+library(phyloseq)
+library(ggplot2)
+library(emmeans)
+
+# load ps object
+ps_ITS <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/ps_rare_21590.rds")
+
+# set contrasts for type III ANOVA
+options(contrasts = c("contr.sum", "contr.poly"))
+
+# Set Treatment order all analyses and plots
+sample_data(ps_ITS)$Treatment <- factor(
+  sample_data(ps_ITS)$Treatment,
+  levels = c("control", "drought", "heat", "hxd")
+)
+
+richness <- estimate_richness(ps_ITS)
+
+# perform 2 way anova: Richness ~ Treatment*Time
+#Shannon
+aov_sh = aov(richness$Shannon ~ sample_data(ps_ITS)$Treatment)
+summary(aov_sh)
+# check residuals:
+shapiro.test(resid(aov_sh))
+# p value is very small, not normal
+
+# Extract metadata
+meta <- data.frame(sample_data(ps_ITS))
+rownames(meta)
+
+# Create a new data frame with Shannon values and metadata
+mixed_data <- data.frame(
+  Shannon = richness$Shannon,
+  Sample = rownames(meta),
+  Treatment = meta$Treatment,
+  Time = meta$Time,
+  Simpson = richness$Simpson
+)
+
+# Make sure Treatment and Time are factors with explicit levels
+mixed_data$Treatment <- factor(mixed_data$Treatment,
+                              levels = c("control", "drought", "heat", "hxd"))
+
+mixed_data$Time <- factor(mixed_data$Time, levels = c("0", "3", "6", "9", "12"))
+
+# Can't do mixed models, my replicates are independent experimental units
+### Use interactive linear model, can identify differences at diff time points
+mixed_model <- lm(Shannon ~ Treatment*Time, data=mixed_data)
+summary(mixed_model)
+# see results
+library(car)
+Anova(mixed_model, type = "III")
+# Type 3 ANOVA:
+# works best for experimental designs with interactions
+# also works for unbalanced designs, samples sizes are not perfectly equal following rarefying
+
+
+# SHANNON Estimated marginal means for Treatment
+emm <- emmeans(mixed_model, ~ Treatment)
+# Pairwise comparisons with Tukey adjustment
+pairwise_results <- pairs(emm, adjust = "tukey")
+print(pairwise_results)
+# display letters for significant differences
+library(multcompView)
+library(multcomp)
+letters_df <- cld(emm, Letters = letters, adjust = "tukey")
+print(letters_df)
+
+# lm on simpson's diversity
+mixed_simp <- lm(Simpson ~ Treatment*Time, data=mixed_data)
+summary(mixed_simp)
+# see results
+library(car)
+Anova(mixed_simp, type = "III")
+  
+
+# SIMPSON Estimated marginal means for Treatment
+emm2 <- emmeans(mixed_simp, ~ Treatment)
+# Pairwise comparisons with Tukey adjustment
+pairwise_results2 <- pairs(emm2, adjust = "tukey")
+print(pairwise_results2)
+# display letters for significant differences
+library(multcompView)
+library(multcomp)
+letters_df2 <- cld(emm2, Letters = letters, adjust = "tukey")
+print(letters_df2)
+
+
+# plot estimated marginal means for Shannon diversity over time
+# gives estimated means w/ 95% confidence intervals
+# time is being treated as a factor rather than numeric
+# if CI's don't overlap, you can cautiously interpret that as significant at a=.05
+# basic code for plotting marginal means: emmip(lm_sh, Treatment ~ Time, CIs = TRUE)
+
+library(emmeans)
+
+shannon_plot <- emmip(
+  mixed_model,
+  Treatment ~ Time,
+  CIs = TRUE) +
+  labs(
+    title = "Fungal Shannon Diversity by Treatment over Time",
+    x = "Time (Months)",
+    y = "Shannon Diversity"
+  ) +
+  scale_color_manual(values = c(
+    "control" = "#009E73",
+      "heat" = "#D55E00",
+      "drought" = "#F0E442",
+      "hxd" = "#CC79A7"
+  )) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.text.y = element_text(colour = "black", size = 16, face = "bold"),
+    axis.text.x = element_text(colour = "black", size = 16, face = "bold"),
+    axis.title.y = element_text(face = "bold", size = 16),
+    axis.title.x = element_text(face = "bold", size = 16, colour = "black"),
+    legend.title = element_text(size = 16, colour = "black", face = "bold"),
+    legend.text = element_text(size = 16, face = "bold", colour = "black"),
+    legend.position = "right"
+  )
+
+
+ggsave("C:/Downloads/MS_Research/Sequencing/Fungi/Figures/shannon_lm_plot_colorblind.jpeg", shannon_plot, 
+       width = 11, height = 6, dpi = 300, bg = "white")
+
+saveRDS(shannon_plot, "C:/Downloads/MS_Research/Sequencing/Fungi/Figures/shannon_lm_plot.rds")
+# most recent version saved
+
+# NEXT, plot actual Shannon's and Simpson's values per treatment
+
+library(phyloseq)
+library(ggplot2)
+library(ggpubr)
+library(scales)
+
+# ensures that y axis will extend to slightly more than highest value
+max_y_shannon <- max(estimate_richness(ps_ITS)$Shannon, na.rm = TRUE) * 1.05
+
+# significance letters
+# Create a data frame for plotting letters
+letters_plot <- data.frame(
+  Treatment = letters_df$Treatment,
+  Letters = letters_df$.group,
+  y_pos = letters_df$emmean + 1.5  # position a bit above the mean
+)
+
+# Shannon plot
+fungi_alpha_sh <- plot_richness(ps_ITS, x = "Treatment", measures = c("Shannon")) +
+  geom_boxplot(show.legend = FALSE, aes(fill = Treatment)) +
+  theme_linedraw() +
+  stat_summary(fun = mean, geom = "point", shape = 18, size = 2, color = "lightgray") +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_blank(),
+    axis.text.x = element_text(),
+    axis.ticks.x = element_blank(),
+    axis.title.y = element_blank()
+  ) +
+  scale_y_continuous(labels = number_format(accuracy = 0.001)) +
+  geom_text(
+    data = letters_plot,     
+    aes(x = Treatment, y = max_y_shannon, label = Letters),
+    vjust = .5,
+    hjust = 0.2
+  ) +
+  scale_fill_manual(
+    values = c(
+      "control" = "#009E73",
+      "drought" = "#F0E442",
+       "heat" = "#D55E00",
+      "hxd" = "#CC79A7"
+    ),
+    name = "Treatment"
+  ) 
+
+max_y_simpson <- max(estimate_richness(ps_ITS)$Simpson, na.rm = TRUE) * 1.05
+
+# Create a data frame for plotting letters
+letters_plot2 <- data.frame(
+  Treatment = letters_df2$Treatment,
+  Letters = letters_df2$.group,
+  y_pos = letters_df2$emmean + 1.5  # position a bit above the mean
+)
+
+
+# Simpson plot
+fungi_alpha_sim <- plot_richness(ps_ITS, x = "Treatment", measures = c("Simpson")) +
+  geom_boxplot(show.legend = FALSE, aes(fill = Treatment)) +
+  theme_linedraw() +
+  stat_summary(fun = mean, geom = "point", shape = 18, size = 2, color = "lightgray") +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_blank(),
+    axis.text.x = element_text(),
+    axis.ticks.x = element_blank(),
+    axis.title.y = element_blank()
+  ) +
+  scale_y_continuous(labels = number_format(accuracy = 0.001)) +
+  geom_text(
+    data = letters_plot2,   
+    aes(x = Treatment, y = max_y_simpson, label = Letters),
+    vjust = .5,
+    hjust = 0.2
+  ) +
+  scale_fill_manual(
+    values = c(
+      "control" = "#009E73",
+      "drought" = "#F0E442",
+      "heat" = "#D55E00",
+      "hxd" = "#CC79A7"
+    ),
+    name = "Treatment")
+
+fungi_alpha_combined <- ggarrange(
+  fungi_alpha_sh,
+  fungi_alpha_sim,
+  ncol = 2
+)
+
+final_fungi_alpha <- annotate_figure(
+  fungi_alpha_combined,
+  top = text_grob(
+    "Fungal Alpha Diversity",
+    color = "black",
+    face = "bold",
+    size = 14
+  ),
+  left = text_grob(
+    "Alpha Diversity Measure",
+    color = "black",
+    rot = 90
+  ),
+  bottom = text_grob(
+    "Treatment",
+    color = "black"
+  )
+)
+
+library(ggplotify)
+
+# Convert to a proper ggplot object
+final_fungi_alpha_plot <- as.ggplot(final_fungi_alpha)
+
+dev.new()
+final_fungi_alpha_plot
+
+
+# Now save normally with transparent background
+ggsave(
+  "C:/Downloads/MS_Research/Sequencing/Fungi/Figures/shannon_simpson_plot_colorblind.jpeg",
+  plot = final_fungi_alpha_plot,
+  width = 8,
+  height = 4,
+  dpi = 300,
+  bg = "white"
+)
+
+saveRDS(final_fungi_alpha_plot, file="C:/Downloads/MS_Research/Sequencing/Fungi/Figures/shannon_simpson_plot.rds")
