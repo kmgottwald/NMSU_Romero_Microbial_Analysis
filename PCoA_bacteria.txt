@@ -1,0 +1,224 @@
+### PCoA Bacteria ###
+
+# trying PCoA on 16s data to see if patterns emerge
+# NMDS did not show patterns well
+
+
+library(phyloseq)
+library(vegan)   # for vegdist
+library(ape)     # for pcoa OR use cmdscale
+library(ggplot2)
+
+# load ps object
+rare_16s <- readRDS("/fs1/scratch/kmg02/Sequencing_Data/16s_statistics/ps_objects/rare_16s_nocontrol.rds")
+
+rare_16s <- readRDS("C:/Downloads/MS_Research/Sequencing/Bacteria/rare_16s_nocontrol.rds")
+
+otu <- as(otu_table(rare_16s), "matrix")
+if(taxa_are_rows(rare_16s)) otu <- t(otu)
+
+d_bc <- vegdist(otu, method="bray")
+pcoa_bc <- ape::pcoa(as.matrix(d_bc))   # returns values$Eigenvalues and vectors
+
+# percent variance
+eig <- pcoa_bc$values$Eigenvalues
+var_expl <- eig / sum(eig) * 100
+head(var_expl, 6)
+
+# Make a ggplot
+scores_pcoa <- as.data.frame(pcoa_bc$vectors[,1:2])
+colnames(scores_pcoa) <- c("PCoA1","PCoA2")
+scores_pcoa$SampleID <- rownames(scores_pcoa)
+meta <- as.data.frame(sample_data(rare_16s))
+
+# Ensure categorical variables are factors
+meta$Treatment <- as.factor(meta$Treatment)
+meta$Time <- as.factor(meta$Time)
+
+scores_pcoa <- cbind(scores_pcoa, meta[rownames(scores_pcoa), ])
+
+pcoa_plot <- ggplot(scores_pcoa, aes(x=PCoA1, y=PCoA2, color=Treatment, shape=Time)) +
+  geom_point(size = 3, alpha = 0.7) +
+  stat_ellipse(aes(group = Treatment), type = "norm") +  
+  ggtitle("Bacterial Community Composition Across Treatment and Time") +
+  scale_color_manual(values = c(
+    "control" = "#009E73",
+      "heat" = "#D55E00",
+      "drought" = "#F0E442",
+      "hxd" = "#CC79A7"
+  )) +
+  scale_shape_manual(values = c(
+    "0" = 8, "3" = 17, "6" = 18, "9" = 15, "12" = 16
+  )) +
+  labs(x = sprintf("PCoA1 (%.1f%%)", var_expl[1]),
+       y = sprintf("PCoA2 (%.1f%%)", var_expl[2])) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.text.y = element_text(colour = "black", size = 16, face = "bold"),
+    axis.text.x = element_text(colour = "black", size = 16, face = "bold"),
+    axis.title.y = element_text(face = "bold", size = 16),
+    axis.title.x = element_text(face = "bold", size = 16, colour = "black"),
+    legend.title = element_text(size = 16, colour = "black", face = "bold"),
+    legend.text = element_text(size = 16, face = "bold", colour = "black"),
+    legend.position = "right"
+  )
+
+
+# save as .rds
+saveRDS(pcoa_plot, file = "C:/Downloads/MS_Research/Sequencing/Bacteria/Figures/bact_pcoa_colorblind.rds")
+
+# save as jpeg
+ggsave(file = "C:/Downloads/MS_Research/Sequencing/Bacteria/Figures/bact_pcoa_colorblind.jpeg", device = jpeg, plot=pcoa_plot, width=10, height=7)
+
+
+
+# check which variables explain ordination axes
+library(vegan)
+env <- as(sample_data(rare_16s), "data.frame")
+fit <- envfit(pcoa_bc$vectors[,1:2], env[, c("Time","Treatment")], permutations=999)
+print(fit)
+
+
+ # output: 
+
+***VECTORS
+
+      Axis.1  Axis.2     r2 Pr(>r)    
+Time 0.95565 0.29450 0.6915  0.001 ***
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+Permutation: free
+Number of permutations: 999
+
+***FACTORS:
+
+Centroids:
+                  Axis.1  Axis.2
+Treatmentcontrol -0.0260  0.0724
+Treatmentdrought -0.0263  0.0745
+Treatmentheat     0.0876 -0.0521
+Treatmenthxd     -0.0346 -0.0928
+
+Goodness of fit:
+              r2 Pr(>r)    
+Treatment 0.3573  0.001 ***
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+Permutation: free
+Number of permutations: 999
+
+# r-sq value for Time is 69%, and for Treatment it is 36%
+# interpret: 69% of the variation in the ordination is explained by time, and 36% is explained by treatment
+
+
+
+### PERMANOVA on 2D PCoA ###
+
+meta <- data.frame(sample_data(rare_16s), stringsAsFactors = FALSE)
+
+str(meta)
+
+stopifnot(all(c("Treatment", "Time") %in% colnames(meta)))
+
+meta$Treatment <- factor(meta$Treatment)
+meta$Time <- factor(meta$Time)
+
+# Extract sample names from the distance matrix
+samp_ids <- rownames(as.matrix(d_bc))
+
+# Reorder metadata to match distance matrix
+meta <- meta[samp_ids, ]
+
+# Sanity check
+stopifnot(identical(rownames(meta), samp_ids))
+
+# check assumptions of normal dispersion
+disp_treat <- betadisper(d_bc, meta$Treatment)
+anova(disp_treat)
+# not significant
+permutest(disp_treat)
+# not significant
+
+disp_time <- betadisper(d_bc, meta$Time)
+anova(disp_time)
+# XX Significant
+permutest(disp_time)
+# XX Significant
+# assumptions of normality NOT met
+
+# test treatment and time separately
+adonis_main <- adonis2(
+  d_bc ~ Treatment + Time,
+  data = meta,
+  permutations = 999,
+  by = "margin"
+)
+
+adonis_main
+# out:
+           Df SumOfSqs      R2      F Pr(>F)    
+Treatment   3   2.4607 0.10165 8.2240  0.001 ***
+Time        4   2.8946 0.11957 7.2555  0.001 ***
+Residual  189  18.8506 0.77869                  
+Total     196  24.2080 1.00000
+
+# Time and Treatment are significant
+
+# extract pairwise significances for treatment
+library(pairwiseAdonis)
+# package is not available for my version of R, don't check pairwise significances
+
+pairwise.adonis(
+  d_bc,
+  factors = meta$Treatment,
+  perm = 999,
+  p.adjust.m = "BH"
+)
+
+
+adonis_int <- adonis2(
+  d_bc ~ Treatment * Time,
+  data = meta,
+  permutations = 999
+)
+
+adonis_int
+# out
+          Df SumOfSqs      R2     F Pr(>F)    
+Model     19   7.5041 0.30998 4.185  0.001 ***
+Residual 177  16.7039 0.69002                 
+Total    196  24.2080 1.00000 
+
+# interactive is also significant
+
+# stratify for replicates to control for biases related to the dispersion of time
+
+adonis_strat <- adonis2(
+  d_bc ~ Treatment * Time,
+  data = meta,
+  permutations = 999,
+  strata = meta$Replicate
+)
+
+adonis_strat
+# out
+          Df SumOfSqs      R2     F Pr(>F)    
+Model     19   7.5041 0.30998 4.185  0.001 ***
+Residual 177  16.7039 0.69002                 
+Total    196  24.2080 1.00000 
+
+# strat is same as interactive, no effect of replicates?
+
+
+
+
+# save stats output
+write.table(adonis_main, "C:/Downloads/MS_Research/Sequencing/Fungi/Stats_outputs/PERMANOVA_PCOA.tsv", row.names=TRUE, sep="\t")
+
+write.table(adonis_int, "C:/Downloads/MS_Research/Sequencing/Fungi/Stats_outputs/PERMANOVA_PCOA_interactive.tsv", row.names=TRUE, sep="\t")
+
+
+
+
+
