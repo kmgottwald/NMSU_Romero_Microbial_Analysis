@@ -1,0 +1,296 @@
+### Mantel Test ###
+# https://jkzorz.github.io/2019/07/08/mantel-test.html
+# compare 2 different matrices at once, 1 species dissimilarity matrix and 1 environmental parameter species matrix
+# looking at soil chem variables: Nitrate, C:N, phosphorus, pH, sodium
+
+library(vegan)
+library(phyloseq)
+library(geosphere)
+
+# ITS First
+# use rarefied data, better for species dissimilarity matrix
+# may need to rerarefy to a lower seqdepth to include more samples
+# only rerarefying for this specific analysis
+# no sequencing data for 92 ITS
+# also removed during rarefying: 46, 47, 80, 81, 82, 95, 128, 181, 191
+# 81, 82, 181, 191, leaves only 1 timepoint for H-9
+# rerarefy to 15111, will keep 81, 82, and 181
+
+# 16s, samples removed while rarefying to 42,766: 63, 106, 122
+# for comparing to soil chem variables, only 122 is absent
+
+# 16s ps object, already rarefied
+ps_rare <- readRDS("C:/Downloads/MS_Research/Sequencing/Bacteria/rare_16s_nocontrol.rds")
+
+
+# load non-rarefied ITS ps object with controls removed
+ps <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/ps_tax_nonfilt_nocontrols.rds")
+
+# non-rarefied ITS dataset has 4248 ASVs
+
+ps_rare <- rarefy_even_depth(
+  ps,
+  sample.size = 15111,       
+  rngseed = 123,             # for reproducibility
+  replace = FALSE,           # sampling without replacement
+  verbose = TRUE
+)
+
+# rarefied ITS dataset lost 199 ASVs, that is
+
+sample_sums(ps_rare)	#check
+
+# ran 16S and ITS separately, so used object "ps_rare" for both
+
+
+# extract OTU matrix with samples as rows
+otu_counts <- as(otu_table(ps_rare), "matrix")
+if (taxa_are_rows(ps_rare)) otu_counts <- t(otu_counts)
+
+# Add metadata with soil chem data
+# only use sequencing data from samples that also have soil chem data
+# need to join otu_counts and meta_soilchem.csv, should be 58 samples that overlap
+
+# set working directory correctly for 16S & ITS, and use correct metadata for each
+
+meta <- read.csv("meta_soilchem.csv")
+
+# Make sure there are no hidden spaces
+meta$SampleID <- trimws(meta$SampleID)
+
+# Set row names *before* subsetting
+rownames(meta) <- meta$SampleID
+
+# Get sample IDs that overlap between OTU table and metadata
+shared_samples <- intersect(rownames(otu_counts), meta$SampleID)
+
+# Subset both datasets to include only the shared samples
+otu_counts_sub <- otu_counts[shared_samples, ]
+meta_sub <- meta[shared_samples, ]
+
+# Confirm
+nrow(otu_counts_sub)  # should be 58
+nrow(meta_sub)        # should be 58
+# reorder meta_sub so rows match otu_counts_sub order
+meta_sub <- meta_sub[rownames(otu_counts_sub), ]
+all(rownames(otu_counts_sub) == rownames(meta_sub))
+
+#environmental vector
+nitrate <- meta_sub$Nitrate
+
+#environmental vector
+C_N <- meta_sub$C_N_ratio
+
+#environmental vector
+phosphorus <- meta_sub$Phosphorus
+
+#environmental vector
+pH <- meta_sub$pH
+
+#environmental vector
+sodium <- meta_sub$Sodium
+
+#abundance data frame
+abund <- otu_counts_sub
+
+# environmental vector - Euclidean distance
+dist.nitrate <- dist(nitrate, method = "euclidean")
+
+# environmental vector - Euclidean distance
+dist.C_N <- dist(C_N, method = "euclidean")
+
+# environmental vector - Euclidean distance
+dist.phosphorus <- dist(phosphorus, method = "euclidean")
+
+# environmental vector - Euclidean distance
+dist.pH <- dist(pH, method = "euclidean")
+
+# environmental vector - Euclidean distance
+dist.sodium <- dist(sodium, method = "euclidean")
+
+#abundance data frame - bray curtis dissimilarity
+dist.abund = vegdist(abund, method = "bray")
+
+#abundance vs nitrate
+set.seed(123)	# reproducibility
+abund_nitrate = mantel(dist.abund, dist.nitrate, method = "spearman", permutations = 9999, na.rm = TRUE)
+abund_nitrate
+## ITS:
+# p-val is .009, significant at alpha = .05
+# r = .1274
+## 16s:
+# p-val is .0001, significant
+# r = .4691, high correlation
+
+#abundance vs C_N
+abund_C_N = mantel(dist.abund, dist.C_N, method = "spearman", permutations = 9999, na.rm = TRUE)
+abund_C_N
+## ITS:
+# p-val is .2044, not significant
+## 16s:
+# p-val is .5097, not significant
+
+#abundance vs phosphorus
+abund_phosphorus = mantel(dist.abund, dist.phosphorus, method = "spearman", permutations = 9999, na.rm = TRUE)
+abund_phosphorus
+## ITS:
+# p-val is .1628, not significant
+## 16s:
+# p-val is .0794, not significant, but almost
+
+
+#abundance vs pH
+abund_pH = mantel(dist.abund, dist.pH, method = "spearman", permutations = 9999, na.rm = TRUE)
+abund_pH
+## ITS:
+# p-val is .3019, not significant
+## 16s:
+# p-val is .2173, not significant
+
+#abundance vs sodium
+set.seed(123)
+abund_sodium = mantel(dist.abund, dist.sodium, method = "spearman", permutations = 9999, na.rm = TRUE)
+abund_sodium
+## ITS:
+# p-value is .7355, not significant
+## 16s:
+# p-value is .0001, significant
+# r = .3682, moderate correlation
+
+# make scatter plots for any significant results
+# abundance vs nitrate was significant for ITS and 16s, make plot
+# output of analysis:
+Mantel statistic based on Spearman's rank correlation rho 
+
+Call:
+mantel(xdis = dist.abund, ydis = dist.nitrate, method = "spearman",      permutations = 9999, na.rm = TRUE) 
+
+Mantel statistic r: 0.1274 
+      Significance: 0.0074 
+
+Upper quantiles of permutations (null model):
+   90%    95%  97.5%    99% 
+0.0649 0.0873 0.1041 0.1226 
+Permutation: free
+Number of permutations: 9999
+
+# r=.13, slight positive relationship btwn dissimilarity in community and nitrate concentration
+# nitrate may play a role in structuring fungal communities
+
+### Plot
+
+mat.abund <- as.matrix(dist.abund)
+mat.nitrate <- as.matrix(dist.nitrate)
+
+upper_idx <- upper.tri(mat.abund)
+
+mantel_df <- data.frame(
+  SampleID1 = rownames(mat.abund)[row(mat.abund)[upper_idx]],
+  SampleID2 = colnames(mat.abund)[col(mat.abund)[upper_idx]],
+  CommunityDist = mat.abund[upper_idx],
+  NitrateDist = mat.nitrate[upper_idx]
+)
+
+# Merge metadata for SampleID1
+mantel_df <- merge(
+  mantel_df,
+  meta_sub[, c("SampleID", "Treatment", "Time")],
+  by.x = "SampleID1",
+  by.y = "SampleID",
+  all.x = TRUE
+)
+names(mantel_df)[names(mantel_df) %in% c("Treatment", "Time")] <- c("Treatment1", "Time1")
+
+# Merge metadata for SampleID2
+mantel_df <- merge(
+  mantel_df,
+  meta_sub[, c("SampleID", "Treatment", "Time")],
+  by.x = "SampleID2",
+  by.y = "SampleID",
+  all.x = TRUE
+)
+names(mantel_df)[names(mantel_df) %in% c("Treatment", "Time")] <- c("Treatment2", "Time2")
+
+# Label pairwise relationships as same or diff treatments being compared
+mantel_df$TreatmentPair <- ifelse(mantel_df$Treatment1 == mantel_df$Treatment2, "Same", "Different")
+mantel_df$TimePair <- ifelse(mantel_df$Time1 == mantel_df$Time2, "Same", "Different")
+# no noticeable trends when plotted this way
+
+## PLOTTING: switch out title, stats, and labels for fungi and bacteria
+# Nitrate plot
+mantel_plot <- ggplot(mantel_df, aes(x = NitrateDist, y = CommunityDist)) +
+  geom_point(alpha = 0.5, size = 2, color = "dodgerblue3") +
+geom_smooth(method = "lm", se = TRUE, color = "black") +
+annotate("text", x = Inf, y = -Inf,
+           label = "r = 0.127\np = 0.009",
+           hjust = 1.5, vjust = -1, size = 5, fontface = "bold") +
+  labs(
+    title = paste0("Mantel Test: Nitrate Concentration vs Fungal Community Structure"),
+    x = "Environmental Distance",
+    y = "Community Distance"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.text = element_text(size = 16, face = "bold", colour = "black"),
+    axis.title = element_text(size = 16, face = "bold", colour = "black"),
+    legend.title = element_text(size = 16, face = "bold"),
+    legend.text = element_text(size = 16, face = "bold"),
+    legend.position = "none"
+  )
+
+dev.new()
+mantel_plot
+
+ggsave("mantel_fungi_nitrate_colorblind.jpeg", mantel_plot, 
+       width = 10, height = 6, dpi = 300, bg = "white")
+
+saveRDS(mantel_plot, file = "fungi_mantel_plot_nitrate.rds")
+
+# Plot: Sodium vs Community Distance
+mantel_plot_sodium <- ggplot(mantel_df, aes(x = SodiumDist, y = CommunityDist)) +
+  geom_point(alpha = 0.5, size = 2, color = "dodgerblue3") +
+  geom_smooth(method = "lm", se = TRUE, color = "black") +
+  annotate("text", x = Inf, y = -Inf,
+           label = "r = 0.368\np = 0.0001",
+           hjust = 1.5, vjust = -1, size = 5, fontface = "bold") +
+  labs(
+    title = "Mantel Test: Sodium Concentration vs Bacterial Community Structure",
+    x = "Environmental Distance Matrix (Euclidean)",
+    y = "ASV Abundance Dissimilarity Matrix (Bray–Curtis)"
+  ) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.text = element_text(size = 16, face = "bold", colour = "black"),
+    axis.title = element_text(size = 16, face = "bold", colour = "black"),
+    legend.position = "none"
+  )
+
+dev.new()
+mantel_plot_sodium
+
+ggsave("mantel_plot_sodium.png", mantel_plot_sodium, 
+       width = 10, height = 6, dpi = 300, bg = "white")
+
+saveRDS(mantel_plot_sodium, file = "C:/Downloads/MS_Research/Sequencing/Bacteria/mantel_test/mantel_sodium_plot.rds")
+
+# Change axis titles
+library(ggplot2)
+p <- readRDS("C:/Downloads/MS_Research/Sequencing/Bacteria/mantel_test/mantel_nitrate_plot.rds")
+
+p_label <- p + labs(
+    title = paste0("Nitrate Concentration vs Bacterial Community Structure"),
+    x = "Environmental Distance",
+    y = "Community Distance")
+
+dev.new()
+p_label
+
+ggsave("bact_mantel_plot_nitrate.jpeg", p_label, 
+       width = 10, height = 6, dpi = 300, bg = "white")
+
+
+
+
+
