@@ -166,8 +166,17 @@ Total     196  24.2080 1.00000
 # Time and Treatment are significant
 
 # extract pairwise significances for treatment
+install.packages("pairwiseAdonis")
+# package is not available for my version of R
+# manually download
+# Source - https://stackoverflow.com/a
+# Posted by dariober
+# Retrieved 2026-01-23, License - CC BY-SA 4.0
+
+install.packages('devtools') # Assuming you don't have devtools package already
+library(devtools)
+install_github("pmartinezarbizu/pairwiseAdonis/pairwiseAdonis")
 library(pairwiseAdonis)
-# package is not available for my version of R, don't check pairwise significances
 
 pairwise.adonis(
   d_bc,
@@ -217,6 +226,7 @@ Total    196  24.2080 1.00000
 write.table(adonis_main, "C:/Downloads/MS_Research/Sequencing/Fungi/Stats_outputs/PERMANOVA_PCOA.tsv", row.names=TRUE, sep="\t")
 
 write.table(adonis_int, "C:/Downloads/MS_Research/Sequencing/Fungi/Stats_outputs/PERMANOVA_PCOA_interactive.tsv", row.names=TRUE, sep="\t")
+
 
 
 
