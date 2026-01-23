@@ -1,7 +1,8 @@
 ### alpha-diversity (ITS) ###
 # Starting point: non-filtered, rarefied ASV table
 # calculate Shannon and Simpson diversity
-# Will slightly uneven sample sizes in treatments after rarefying impact these analyses?
+
+# Start R-script
 
 library(phyloseq)
 library(ggplot2)
@@ -305,3 +306,5 @@ ggsave(
 )
 
 saveRDS(final_fungi_alpha_plot, file="C:/Downloads/MS_Research/Sequencing/Fungi/Figures/shannon_simpson_plot.rds")
+# End R-script
+
