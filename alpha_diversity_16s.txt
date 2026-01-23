@@ -3,6 +3,8 @@
 # Starting point: non-filtered, rarefied ASV table
 # calculate Shannon and Simpson diversity
 
+# Start R-script
+
 library(phyloseq)
 library(ggplot2)
 library(emmeans)
@@ -293,4 +295,7 @@ ggsave(
 
 saveRDS(final_bacteria_alpha_plot, file="C:/Downloads/MS_Research/Sequencing/Bacteria/bact_sh_simp.rds")
 # saved rds plot following changes
+
+# End R-script
+
 
