@@ -1,0 +1,86 @@
+### Relative Abundance Plot Fungi ###
+# plot top orders within each treatment at 0 and 12 months
+
+# start R-script
+
+# Load libraries
+library(phyloseq)
+library(dplyr)
+library(ggplot2)
+library(viridis)
+
+# read in ps object, clean, taxa added, non-rarefied, no controls
+ps_no_controls <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/ps_tax_nonfilt_nocontrols.rds")
+
+# extract taxa
+tax_df <- as.data.frame(tax_table(ps_no_controls))
+
+
+# check orders
+unique_orders <- unique(tax_df$Order)
+print(unique_orders)
+# 41 unique classes, plot top 10 for abundance plot
+# 98 unique orders
+
+# extract orders 
+ps_order <- tax_glom(ps_no_controls, taxrank = "Order")
+
+# transform counts to relative abundance
+ps_order_rel <- transform_sample_counts(ps_order, function(x) x / sum(x))
+
+# convert ps object to dataframe
+df_plot <- psmelt(ps_order_rel)
+
+# Filter to Time 0 and 12
+df_filtered <- df_plot %>%
+  filter(Time %in% c(0, 12))
+
+# Summarize by Treatment, Order, and Time
+df_summary <- df_filtered %>%
+  group_by(Treatment, Time, Order) %>%
+  summarise(MeanAbundance = mean(Abundance), .groups = "drop")
+
+# Remove "o__" before order
+df_summary$Order <- gsub("^o__", "", df_summary$Order)
+
+# rename unclassified fungi
+df_summary$Order <- gsub("Fungi_ord_Incertae_sedis", "Other", df_summary$Order)
+
+# Get top 10 orders for each time point
+top_orders <- df_summary %>%
+  group_by(Time, Order) %>%
+  summarise(TotalAbundance = sum(MeanAbundance), .groups = "drop") %>%
+  group_by(Time) %>%
+  slice_max(TotalAbundance, n = 10)
+
+df_labeled <- df_summary %>%
+  left_join(top_orders %>% select(Time, Order) %>% mutate(TopOrder = Order),
+            by = c("Time", "Order")) %>%
+  mutate(Order = ifelse(is.na(TopOrder), "Other", Order)) %>%
+  select(-TopOrder)
+
+Order_Abundance <- ggplot(df_labeled, aes(x = Treatment, y = MeanAbundance, fill = Order)) +
+ geom_bar(stat = "identity", position = "stack") +
+  facet_wrap(~Time) +
+  scale_fill_viridis_d(option = "turbo") +
+  labs(title = "Top Fungal Orders Within Treatments at Months 0 and 12", y = "Relative Abundance", x = "Treatment") +
+  theme_minimal() +
+  theme(axis.text = element_text(size = 14),       # axis numbers
+    axis.title = element_text(size = 16),      # axis titles
+    legend.text = element_text(size = 14),     # legend labels
+    legend.title = element_text(size = 16),    # legend title
+    strip.text = element_text(size = 16),      # facet labels
+    plot.title = element_text(hjust = 0.5, size = 17, face = "bold")
+  )
+
+dev.new()
+Order_Abundance
+
+
+# save as png
+ggsave(file = "C:/Downloads/MS_Research/Sequencing/Fungi/Figures/Order_Abundance.png", device = png, plot=Order_Abundance, width=10, height=6)
+
+# Save plot as .rds object
+saveRDS(Order_Abundance, file = "C:/Downloads/MS_Research/Sequencing/Fungi/Figures/Order_Abundance.rds")
+
+# End R-script
