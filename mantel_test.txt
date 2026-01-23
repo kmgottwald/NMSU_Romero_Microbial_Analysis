@@ -3,6 +3,8 @@
 # compare 2 different matrices at once, 1 species dissimilarity matrix and 1 environmental parameter species matrix
 # looking at soil chem variables: Nitrate, C:N, phosphorus, pH, sodium
 
+# start R-script
+
 library(vegan)
 library(phyloseq)
 library(geosphere)
@@ -289,6 +291,9 @@ p_label
 
 ggsave("bact_mantel_plot_nitrate.jpeg", p_label, 
        width = 10, height = 6, dpi = 300, bg = "white")
+
+# End R-script
+
 
 
 
