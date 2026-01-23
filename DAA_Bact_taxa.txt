@@ -1,0 +1,204 @@
+### DAA Bacteria ###
+# check for significant log-fold changes in taxa, orders first
+# relative abundance plot does not show much change in top orders, log-fold change could show rarer orders changing
+
+# Have ANCOMBC downloaded on base R, try to run there
+
+# start R-script
+
+library(phyloseq)
+library(ANCOMBC)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(tibble)
+
+# load ps object
+ps <- readRDS("C:/Downloads/MS_Research/Sequencing/Bacteria/ps_16s_clean_nocontrol_tax")
+
+# Extract OTU table as matrix
+otu_mat <- as(otu_table(ps), "matrix")
+
+# Transpose so rows = OTUs, columns = samples
+otu_mat <- t(otu_mat)
+
+# Convert to data frame and add OTU IDs
+otu_df <- as.data.frame(otu_mat)
+otu_df <- otu_df %>%
+  rownames_to_column("OTU")
+
+# Extract taxonomy table
+tax_df <- as.data.frame(tax_table(ps))
+tax_df$OTU <- rownames(tax_df)
+
+# Check unique Orders
+unique_orders <- unique(tax_df$Order)
+length(unique_orders)
+# 230 unique orders
+
+# check unique Classes
+unique_classes <- unique(tax_df$Class)
+length(unique_classes)
+# 94 unique classes
+
+# check unique phyla
+unique_phyla <- unique(tax_df$Phylum)
+length(unique_phyla)
+# 38 unique phyla, try this taxonomic ranking instead of orders or classes
+
+# aggregate to phylum
+phylum_counts <- otu_df %>%
+  left_join(tax_df[, c("OTU", "Phylum")], by = "OTU") %>%
+  mutate(Phylum = ifelse(is.na(Phylum), "Unclassified", Phylum)) %>%
+  group_by(Phylum) %>%
+  summarise(across(where(is.numeric), sum, na.rm = TRUE)) %>%
+  column_to_rownames("Phylum")
+
+# convert to matrix
+phylum_counts <- as.matrix(phylum_counts)
+
+# Extract metadata
+meta <- data.frame(sample_data(ps), stringsAsFactors = FALSE)
+
+# Ensure OTU columns match metadata
+all(sort(colnames(phylum_counts)) == sort(rownames(meta)))
+
+res_phyla <- ancombc2(
+  data = phylum_counts,
+  meta_data = meta,
+  fix_formula = "Treatment",
+  group = "Treatment",
+  p_adj_method = "holm",
+  pseudo_sens = TRUE,
+  prv_cut = 0.10,
+  lib_cut = 1000,
+  s0_perc = 0.05,
+  alpha = 0.05,
+  pairwise = TRUE,    # pairwise treatment comparisons
+  global = TRUE       # overall global test
+)
+
+res_pair <- res_phyla$res_pair
+
+### phyla filtering
+# Keep only log-fold change and significance info
+df_phylum <- res_pair %>%
+  select(taxon,
+         starts_with("lfc_"),
+         starts_with("diff_"),
+         starts_with("passed_ss_")) %>%
+  rename(Phylum = taxon)
+
+# Filter for significant differences
+df_sig <- df_phylum %>%
+  filter(if_any(starts_with("diff_"), ~ . == 1))
+
+df_fig <- df_sig %>%
+  # Pivot logFC values
+  pivot_longer(
+    cols = starts_with("lfc_"),
+    names_to = "comparison",
+    values_to = "logFC"
+  ) %>%
+  # Join significance flags
+  left_join(
+    df_sig %>%
+      pivot_longer(
+        cols = starts_with("diff_"),
+        names_to = "comp_diff",
+        values_to = "sig"
+      ) %>%
+      mutate(comparison = gsub("diff_", "lfc_", comp_diff)) %>%
+      select(Phylum, comparison, sig),
+    by = c("Phylum", "comparison")
+  ) %>%
+  # Keep only significant values
+  mutate(
+    logFC = ifelse(sig == 1, logFC, NA),
+    sig_label = ifelse(sig == 1, round(logFC, 2), ""),
+    comparison_label = case_when(
+      comparison == "lfc_Treatmentdrought"                  ~ "Drought-Control",
+      comparison == "lfc_Treatmentheat"                     ~ "Heat-Control",
+      comparison == "lfc_Treatmenthxd"                      ~ "HxD-Control",
+      comparison == "lfc_Treatmentheat_Treatmentdrought"    ~ "Heat-Drought",
+      comparison == "lfc_Treatmenthxd_Treatmentdrought"     ~ "HxD-Drought",
+      comparison == "lfc_Treatmenthxd_Treatmentheat"        ~ "HxD-Heat",
+      TRUE ~ comparison
+    )
+  )
+
+
+# filter out unclassified and candidate lineages
+df_fig <- df_fig %>%
+  filter(
+    !Phylum %in% c(
+      "Unclassified"
+    )
+  )
+
+
+dev.new()
+ggplot(df_fig, aes(x = comparison_label, y = Phylum, fill = logFC)) +
+  geom_tile(color = "black") +
+  scale_fill_gradient2(
+    low = "firebrick3",
+    high = "springgreen4",
+    mid = "lightgrey",
+    midpoint = 0,
+    na.value = "white"
+  ) +
+  geom_text(aes(label = sig_label), color = "black", size = 3) +
+  scale_x_discrete(expand = c(0, 0)) +
+  scale_y_discrete(expand = c(0, 0)) +
+  coord_fixed(ratio = 0.3) +   # adjust ratio to make tiles less tall
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 11, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10),
+    axis.text.y = element_text(size = 10),
+    panel.grid = element_blank()
+  ) +
+  labs(
+    title = "Differentially Abundant Bacterial Phyla",
+    x = "Treatment Comparison",
+    y = "Phylum"
+  )
+
+# phyla results are most manageable/informative for displaying in a figure
+
+# save plot as an .rds
+p <- ggplot(df_fig, aes(x = comparison_label, y = Phylum, fill = logFC)) +
+  geom_tile(color = "black") +
+  scale_fill_gradient2(
+    low = "firebrick3", high = "springgreen4", mid = "lightgrey", midpoint = 0,
+    na.value = "white"
+  ) +
+  geom_text(aes(label = sig_label), color = "black", size = 3) +
+  scale_x_discrete(expand = c(0,0)) +
+  scale_y_discrete(expand = c(0,0)) +
+  coord_fixed(ratio = 0.3) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14, face = "bold", color = "black"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 10, color = "black"),
+    axis.text.y = element_text(size = 10, color = "black"),
+    axis.title.x = element_text(size = 12, color = "black"),
+    axis.title.y = element_text(size = 12, color = "black"),
+    legend.text = element_text(color = "black"),
+    legend.title = element_text(color = "black"),
+    panel.grid = element_blank()
+  ) +
+  labs(
+    title = "Differentially Abundant Bacterial Phyla",
+    x = "Treatment Comparison",
+    y = "Phylum"
+  )
+
+saveRDS(p, file = "C:/Downloads/MS_Research/Sequencing/Bacteria/phyla_candidate_daa.rds")
+
+# Save directly to Desktop
+ggsave("daa_bact_phylum.png", plot = p, width = 8, height = 6, dpi = 300)
+
+# End R-script
+
+# success, keep candidate lineages for figure
