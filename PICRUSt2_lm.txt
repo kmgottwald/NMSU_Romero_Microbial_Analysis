@@ -1,0 +1,248 @@
+### Analyze PICRUSt2 Output ###
+# Tutorial: https://github.com/cafferychen777/ggpicrust2
+# working with file in KO_metagenome_out
+# file is pred_metagenome_unstrat.tsv
+# contains predicted fxn, stratified by sample, not ASV
+
+### KEGG
+library(ggpicrust2)
+library(readr)
+library(tibble)
+library(tidyverse)
+library(ggprism)
+library(patchwork)
+
+# Load metadata
+metadata <- read.csv("C:/Downloads/MS_Research/Sequencing/Bacteria/picrust2_files/16s_metadata.csv")
+
+# load file
+ko_abundance_file <- "C:/Downloads/MS_Research/Sequencing/Bacteria/picrust2_files/pred_metagenome_unstrat.tsv"
+
+# check that names match
+ko <- read_tsv("C:/Downloads/MS_Research/Sequencing/Bacteria/picrust2_files/pred_metagenome_unstrat.tsv")
+
+# These are the sample names PICRUSt2 used
+picrust_samples <- colnames(ko)[-1]
+picrust_samples
+metadata_samples <- metadata$SampleID
+metadata_samples
+setdiff(picrust_samples, metadata_samples)
+setdiff(metadata_samples, picrust_samples)
+
+# KEGG pathways typically have more explainable descriptions.
+# Convert KO abundance to KEGG pathway abundance
+kegg_abundance <- ko2kegg_abundance(file = ko_abundance_file)
+
+saveRDS(kegg_abundance, file = "kegg_abundance.rds")
+
+# Perform pathway differential abundance analysis (DAA) using ALDEx2 method
+daa_results_df <- pathway_daa(abundance = kegg_abundance, metadata = metadata, group = "Treatment", daa_method = "ALDEx2", select = NULL, reference = NULL)
+
+# Filter results for ALDEx2_Welch's t test method
+daa_sub_method_results_df <- daa_results_df %>%
+    dplyr::filter(method == "ALDEx2_Kruskal-Wallace test")
+
+saveRDS(daa_sub_method_results_df, file = "daa_results_picrust")
+
+# Annotate pathway results using KO to KEGG conversion
+daa_annotated_sub_method_results_df <- pathway_annotation(pathway = "KO", daa_results_df = daa_sub_method_results_df, ko_to_kegg = TRUE)
+
+library(ggpicrust2)
+
+daa_sub_method_results_df <- readRDS("daa_results_picrust.rds")
+
+daa_annotated_sub_method_results_df <- pathway_annotation(
+  pathway = "KO",
+  daa_results_df = daa_sub_method_results_df,
+  ko_to_kegg = TRUE
+)
+
+# success, output:
+#INFO: KEGG annotation complete: 246 successful, 6 not found, 0 errors
+#[2025-11-18 12:04:54] WARN: KO IDs not found: ko00072, ko00281, ko00312, #ko00471, ko00472, ko00473
+
+saveRDS(daa_annotated_sub_method_results_df, file = "daa_annotation_out.rds")
+
+
+
+
+### PICRUSt2 Linear models ###
+# Run a linear model to check abundance of ortholog genes related to pathogenicity over time within treatments
+# Output will match fungal results & test hypothesis related to time
+
+library(ggpicrust2)
+library(readr)
+library(tibble)
+library(tidyverse)
+library(ggprism)
+library(patchwork)
+
+kegg_abundance <- readRDS("kegg_abundance.rds")
+
+# Load metadata
+metadata <- read.csv("C:/Downloads/MS_Research/Sequencing/Bacteria/picrust2_files/16s_metadata.csv")
+
+daa_annotation <- readRDS("daa_annotation_out.rds")
+
+# Convert to relative abundance per sample
+kegg_rel <- sweep(kegg_abundance, 2, colSums(kegg_abundance), FUN = "/")
+
+# Filter for functions related to pathogenicity
+top_pathogenic <- daa_annotation %>%
+  filter(p_adjust < 0.05) %>%                # significant DAA
+  filter(str_detect(tolower(pathway_name), "infect|virulence|pathogen"))
+
+# Get the KO IDs of pathogen-related pathways
+pathogen_features <- top_pathogenic$feature
+
+# Subset abundance table
+kegg_pathogen_abund <- kegg_rel[rownames(kegg_rel) %in% pathogen_features, ]
+
+kegg_pathogen_long <- kegg_pathogen_abund %>%
+  rownames_to_column("feature") %>%
+  pivot_longer(-feature, names_to = "SampleID", values_to = "abundance") %>%
+  left_join(metadata, by = c("SampleID" = "SampleID")) %>%
+  left_join(top_pathogenic %>% select(feature, pathway_name), by = "feature")# merge pathway names
+
+# Subset for Plant-pathogen interaction
+plant_pathway <- top_pathogenic %>% 
+  filter(str_detect(pathway_name, "Plant-pathogen interaction")) %>%
+  pull(feature)
+
+# Subset abundance table
+plant_abund <- kegg_rel[rownames(kegg_rel) %in% plant_pathway, ]
+
+plant_long <- plant_abund %>%
+  rownames_to_column("feature") %>%
+  pivot_longer(-feature, names_to = "SampleID", values_to = "abundance") %>%
+  left_join(metadata, by = "SampleID")
+
+plant_long$Time    <- factor(plant_long$Time)
+
+
+### check treatment*time interaction with lm
+# set contrasts for type III ANOVA
+options(contrasts = c("contr.sum", "contr.poly"))
+lm_plant <- lm(abundance ~ Treatment*Time, data = plant_long)
+library(car)
+Anova(lm_plant, type = "III")
+
+
+
+# Filter for human pathogen pathways
+pathways_to_plot <- c(
+  "Staphylococcus aureus infection",
+  "Vibrio cholerae infection",
+  "Pathogenic Escherichia coli infection",
+  "Epithelial cell signaling in Helicobacter pylori infection"
+)
+
+combined_pathways <- daa_annotation %>%
+  filter(p_adjust < 0.05) %>%  # only significant pathways
+  filter(pathway_name %in% pathways_to_plot)
+
+combined_features <- combined_pathways$feature
+
+combined_abund_mat <- kegg_rel[rownames(kegg_rel) %in% combined_features, ]
+
+combined_abund <- colSums(combined_abund_mat)
+
+combined_long <- data.frame(
+  SampleID = names(combined_abund),
+  abundance = as.numeric(combined_abund)
+) %>%
+  left_join(metadata, by = "SampleID")
+
+combined_long$Time <- factor(combined_long$Time)
+
+### run lm
+lm_human <- lm(abundance ~ Treatment*Time, data = combined_long)
+library(car)
+Anova(lm_human, type = "III")
+
+
+# plot estimated marginal means for each model over time
+# gives estimated means w/ 95% confidence intervals
+# time is being treated as a factor rather than numeric
+# if CI's don't overlap, you can cautiously interpret that as significant at a=.05
+# basic code for plotting marginal means: emmip(lm_sh, Treatment ~ Time, CIs = TRUE)
+
+library(emmeans)
+
+plant_plot <- emmip(
+  lm_plant,
+  Treatment ~ Time,
+  CIs = TRUE) +
+  labs(
+    title = "Ortholog Genes Associated with Plant-Pathogen Interactions",
+    x = "Time (Months)",
+    y = "Predicted Relative Abundance"
+  ) +
+  scale_color_manual(values = c(
+    "control" = "#009E73",
+      "heat" = "#D55E00",
+      "drought" = "#F0E442",
+      "hxd" = "#CC79A7"
+  )) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.text.y = element_text(colour = "black", size = 16, face = "bold"),
+    axis.text.x = element_text(colour = "black", size = 16, face = "bold"),
+    axis.title.y = element_text(face = "bold", size = 16),
+    axis.title.x = element_text(face = "bold", size = 16, colour = "black"),
+    legend.title = element_text(size = 16, colour = "black", face = "bold"),
+    legend.text = element_text(size = 16, face = "bold", colour = "black"),
+    legend.position = "right"
+  )
+
+dev.new()
+plant_plot
+
+ggsave("plant_path_lm.jpeg", plant_plot, 
+       width = 11, height = 6, dpi = 300, bg = "white")
+
+saveRDS(plant_plot, "plant_path_lm_plot.rds")
+
+
+human_plot <- emmip(
+  lm_human,
+  Treatment ~ Time,
+  CIs = TRUE) +
+  labs(
+    title = "Ortholog Genes Associated with Human-Pathogen Interactions",
+    x = "Time (Months)",
+    y = "Predicted Relative Abundance"
+  ) +
+  scale_color_manual(values = c(
+    "control" = "#009E73",
+      "heat" = "#D55E00",
+      "drought" = "#F0E442",
+      "hxd" = "#CC79A7"
+  )) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.text.y = element_text(colour = "black", size = 16, face = "bold"),
+    axis.text.x = element_text(colour = "black", size = 16, face = "bold"),
+    axis.title.y = element_text(face = "bold", size = 16),
+    axis.title.x = element_text(face = "bold", size = 16, colour = "black"),
+    legend.title = element_text(size = 16, colour = "black", face = "bold"),
+    legend.text = element_text(size = 16, face = "bold", colour = "black"),
+    legend.position = "right"
+  )
+
+dev.new()
+human_plot
+
+
+ggsave("human_path_lm.jpeg", human_plot, 
+       width = 11, height = 6, dpi = 300, bg = "white")
+
+saveRDS(human_plot, "human_path_lm_plot.rds")
+
+
+
+
+
+
