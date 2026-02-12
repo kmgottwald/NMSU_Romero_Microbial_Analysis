@@ -1,0 +1,126 @@
+### Fxn Fungi Stats ###
+# determine whether there are significant differences in fungal functional groups btwn treatments and within treatments at different time points
+
+# run a linear regression on obligate pathogen counts within heat over time
+library(phyloseq)
+library(dplyr)
+library(ggplot2)
+
+# load object with funguild output and metadata joined
+ps <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/DAA/function_meta.rds")
+
+# check colnames
+head(colnames(ps))
+# samples as rows
+
+# functional groups:
+Obligate saprotroph
+Obligate pathotroph        
+Obligate symbiotroph
+Facultative pathotroph
+Facultative pathotroph
+Facultative symbiotroph
+Facultative pathotroph
+
+# Calculate relative abundance per sample
+abundance <- ps %>%
+  group_by(SampleID) %>%
+  mutate(RelAbundance = Abundance / sum(Abundance)) %>%
+  ungroup()
+
+# Summarize by functional group within each sample
+abundance_per_sample <- abundance %>%
+  group_by(SampleID, Treatment, Time, Trophic_Mode2) %>%
+  summarise(RelAbundance = sum(RelAbundance), .groups = "drop")
+
+# Convert Time and Treatment to factors
+abundance_per_sample$Time <- factor(trimws(as.character(abundance_per_sample$Time)),
+                                    levels = c("0", "3", "6", "9", "12"))
+abundance_per_sample$Treatment <- factor(abundance_per_sample$Treatment)
+
+# Focus on obligate pathotrophs
+fxn_df <- abundance_per_sample %>%
+  filter(Trophic_Mode2 == "Obligate pathotroph")
+# check that all time points are included in data frame
+levels(obligate_df$Time)
+
+# Check facultative pathotrophs
+fxn_df <- abundance_per_sample %>%
+  filter(Trophic_Mode2 == "Facultative pathotroph")
+# no significant results
+
+# Also check obligate saprotrophs
+fxn_df <- abundance_per_sample %>%
+  filter(Trophic_Mode2 == "Obligate saprotroph")
+# no significant results
+
+
+## Rerun code each time to check stats for each group
+# linear model
+# use RelAbundance instead of Mean Abundance so there are multiple data points for each treatment and time
+linear_model <- lm(
+  RelAbundance ~ Treatment * Time,
+  data = fxn_df
+)
+
+summary(linear_model)
+
+# extract significance values
+## rerun for each functional group
+# set contrasts for type 3 ANOVA
+options(contrasts = c("contr.sum", "contr.poly"))
+library(car)
+library(emmeans)
+Anova(linear_model, type = "III")
+# Estimated marginal means for Treatment × Time interaction
+emm <- emmeans(linear_model, ~ Treatment*Time)
+# Pairwise comparisons with Tukey adjustment
+pairwise_results <- pairs(emm, adjust = "tukey")
+print(pairwise_results)
+
+
+# Plot: relative abundance over time by treatment
+
+obligate_plot <- emmip(
+  linear_model,
+  Treatment ~ Time,
+  CIs = TRUE,
+  type = "response",
+  at = list(Time = c("0", "3", "6", "9", "12"))
+) +
+  labs(
+    title = "Obligate Saprotrophs in Treatments over Time",
+    x = "Time (Months)",
+    y = "Relative Abundance"
+  ) +
+  scale_color_manual(values = c(
+    "control" = "#009E73",
+      "heat" = "#D55E00",
+      "drought" = "#F0E442",
+      "hxd" = "#CC79A7"
+  )) +
+  aes(group = Treatment) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.text.y = element_text(colour = "black", size = 16, face = "bold"),
+    axis.text.x = element_text(colour = "black", size = 16, face = "bold"),
+    axis.title.y = element_text(face = "bold", size = 16),
+    axis.title.x = element_text(face = "bold", size = 16, colour = "black"),
+    legend.title = element_text(size = 16, colour = "black", face = "bold"),
+    legend.text = element_text(size = 16, face = "bold", colour = "black"),
+    legend.position = "right"
+  )
+
+dev.new()
+obligate_plot
+
+# save plot
+ggsave("C:/Downloads/MS_Research/Sequencing/Fungi/Figures/ob_sap_lm_colorblind.jpeg", obligate_plot, 
+       width = 11, height = 6, dpi = 300, bg = "white")
+saveRDS(obligate_plot, file = "C:/Downloads/MS_Research/Sequencing/Fungi/Figures/ob_sap_lm_colorblind.rds")
+
+
+
+
+
