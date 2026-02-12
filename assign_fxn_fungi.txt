@@ -1,0 +1,199 @@
+### Assign function to Fungi w/ FUNGuild ###
+# https://github.com/UMNFuN/FUNGuild
+
+# Need to run in HPC:
+
+# Load personal conda
+module load sstack/main
+module use /fs1/home/kmg02/sstack/rhel_8/modules
+module load conda/myconda
+
+# Activate R environment
+conda activate r_env_compatible
+R
+
+library(phyloseq)
+
+ps <- readRDS("/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/ps_tax_nonfilt_nocontrols.rds")
+
+# Force ASVs as rows
+otu_mat <- as.data.frame(t(otu_table(ps)))
+
+# Generate simple ASV IDs (ASV1, ASV2, ...)
+otu_mat$OTU <- paste0("ASV", seq_len(nrow(otu_mat)))
+
+# Taxonomy table
+tax_mat <- as.data.frame(as(tax_table(ps), "matrix"))
+tax_mat$OTU <- paste0("ASV", seq_len(nrow(tax_mat)))  # match IDs to OTU table
+tax_mat$taxonomy <- apply(tax_mat, 1, function(x) paste(na.omit(x), collapse=";"))
+
+# Merge abundance + taxonomy
+funguild_input <- merge(otu_mat, tax_mat[, c("OTU", "taxonomy")], by="OTU", all.x=TRUE)
+
+# Reorder columns: OTU first, then samples, then taxonomy
+sample_cols <- setdiff(names(otu_mat), c("OTU", "sequence"))
+funguild_input <- funguild_input[, c("OTU", sample_cols, "taxonomy")]
+
+# Save as tab-delimited file
+write.table(funguild_input,
+            file="/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/funguild_input.txt",
+            sep="\t",
+            quote=FALSE,
+            row.names=FALSE)
+
+q()
+
+# deactivate R environment
+conda deactivate
+
+
+# Install FUNGuild 
+git clone https://github.com/UMNFuN/FUNGuild.git
+
+# create environment to run FUNGuild
+conda create -n funguild python=2.7
+conda activate funguild
+pip install requests
+
+# Run FUNGuild
+python /fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/FUNGuild/Guilds_v1.1.py -otu /fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/funguild_input.txt -m -db fungi
+
+# success, output:
+Found 4235 matching taxonomy records in the database.
+Dereplicating and sorting the result...
+FunGuild tried to assign function to 4248 OTUs in '/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/funguild_input.txt'.
+FUNGuild made assignments on 2279 OTUs.
+Result saved to '/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/funguild_input.guilds.txt'
+Additional output:
+FUNGuild made assignments on 2279 OTUs, these have been saved to /fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/funguild_input.guilds_matched.txt
+
+
+### Next: Simplify FUNGuild functional assignments manually
+# Using pathogen focused classification method from Dr. Adriana Romero-Olivares
+
+
+# 1) Read FUNGuild text file
+infile <- "/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/funguild_input.guilds.txt"
+df <- read.delim(infile, stringsAsFactors = FALSE)
+
+# 2) Simplify FUNGuild functional classifications
+map <- c(
+  "Saprotroph"                         = "Obligate saprotroph",
+  "Pathotroph"                         = "Obligate pathotroph",
+  "Symbiotroph"                        = "Obligate symbiotroph",
+  "Pathotroph-Saprotroph-Symbiotroph"  = "Facultative pathotroph",
+  "Pathotroph-Saprotroph"              = "Facultative pathotroph",
+  "Saprotroph-Symbiotroph"             = "Facultative symbiotroph",
+  "Pathotroph-Symbiotroph"             = "Facultative pathotroph"
+)
+
+# check the column name first!
+names(df)
+
+# assuming it’s exactly "Trophic.Mode"
+df$Trophic.Mode2 <- unname(map[df$Trophic.Mode])
+
+# 3) Save outputs with auto-generated names
+out_csv <- sub("\\.txt$","", infile, ignore.case = TRUE)
+out_csv <- paste0(out_csv, "_with_trophic_mode2.csv")
+out_txt <- sub("\\.txt$","", infile, ignore.case = TRUE)
+out_txt <- paste0(out_txt, "_with_trophic_mode2.txt")
+
+write.csv(df, out_csv, row.names = FALSE, na = "")
+write.table(df, out_txt, sep = "\t", quote = FALSE, row.names = FALSE, na = "")
+
+# success, new output files called: 	funguild_input.guilds_with_trophic_mode2.txt & .csv
+
+# next: can look at relative abundance plots and logfold change w/ functional groups
+
+### Relative Abundance:
+
+library(phyloseq)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(viridis)
+
+# Load funguild results (has ASVs, counts, taxonomy, function)
+df <- read.delim("/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/funguild_input.guilds_with_trophic_mode2.txt",
+                 stringsAsFactors = FALSE)
+
+# Fix the sample names in df so they match metadata of ps object
+colnames(df) <- gsub("^X", "", colnames(df))      # remove leading X
+colnames(df) <- gsub("\\.", "-", colnames(df))    # replace . with -
+colnames(df) <- gsub("-fastq-gz$", ".fastq.gz", colnames(df))  # fix suffix
+colnames(df) <- gsub("-", "_", colnames(df))                   # turn dashes back into underscores
+colnames(df) <- gsub("_ITS", "-ITS", colnames(df))             # put the dash back before ITS
+
+# check that names in df and meta match:
+setdiff(meta$SampleID, colnames(df)) %>% head(20)
+
+# load ps object w/ metadata and extract
+ps <- readRDS("/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/ps_tax_nonfilt_nocontrols.rds")
+meta <- as.data.frame(sample_data(ps))
+meta$SampleID <- rownames(meta)
+
+# Replace missing trophic modes with "Unassigned"
+df$Trophic_Mode2[is.na(df$Trophic_Mode2) | df$Trophic_Mode2 == ""] <- "Unassigned"
+
+# reshape funguild table to long format
+asv_long <- df %>%
+  pivot_longer(
+    cols = all_of(meta$SampleID),
+    names_to = "SampleID",
+    values_to = "Abundance"
+  ) %>%
+  # Keep trophic info attached to each ASV
+  dplyr::select(OTU, SampleID, Abundance, Trophic_Mode2)
+
+# Merge with metadata
+asv_meta <- asv_long %>%
+  left_join(meta, by = "SampleID")
+
+# Save .rds object
+saveRDS(asv_meta, file = "/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/function_meta.rds")
+
+# Calculate relative abundance per sample
+asv_relab <- asv_meta %>%
+  group_by(SampleID) %>%
+  mutate(RelAbundance = Abundance / sum(Abundance)) %>%
+  ungroup()
+
+# Summarize by functional group + time + treatment (average across replicates)
+relab_summary <- asv_relab %>%
+  group_by(Treatment, Time, Trophic_Mode2, SampleID) %>%
+  summarise(RelAbundance = sum(RelAbundance), .groups = "drop") %>%
+  group_by(Treatment, Time, Trophic_Mode2) %>%
+  summarise(MeanAbundance = mean(RelAbundance), .groups = "drop")
+
+
+# Plot at times 0 and 12
+Func_Abundance <- ggplot(relab_summary %>% filter(Time %in% c("0", "12")),
+                         aes(x = Treatment, y = MeanAbundance, fill = Trophic_Mode2)) +
+  geom_bar(stat = "identity", position = "stack") +
+  facet_wrap(~Time) +
+  scale_fill_viridis_d(option = "D") +
+  ylab("Mean Relative Abundance") +
+  xlab("Treatment") +
+  scale_y_continuous(labels = scales::percent_format()) +
+  theme_minimal(base_family = "sans") +
+  labs(fill = "Functional group") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  ggtitle("Relative Abundance of Fungal Functional Groups at Months 0 and 12") +
+  theme(axis.text = element_text(size = 14),       # axis numbers
+    axis.title = element_text(size = 16),      # axis titles
+    legend.text = element_text(size = 14),     # legend labels
+    legend.title = element_text(size = 16),    # legend title
+    strip.text = element_text(size = 16),      # facet labels
+    plot.title = element_text(hjust = 0.5, size = 17, face = "bold")
+  )
+
+# Save plot to view
+pdf("/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/Figures/Func_Abundance.pdf", width = 10, height = 6)
+print(Func_Abundance)
+dev.off()
+
+# Save plot as .rds object
+saveRDS(Func_Abundance, file = "/fs1/scratch/kmg02/Sequencing_Data/ITS_statistics/Figures/Func_Abundance.rds")
+
+# success, plot shows that heat group has increased abundance of obligate pathogens at month 12
