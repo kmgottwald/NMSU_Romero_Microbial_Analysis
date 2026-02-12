@@ -1,0 +1,74 @@
+## Run PICRUSt2 to predict function of bacteria ###
+# Following tutorial: https://github.com/picrust/picrust2/wiki/PICRUSt2-Tutorial-%28v2.3.0-beta%29#installation
+# Running PICRUSt2 version (2.3.0 beta) on Linux via NMSU Discovery HPC
+
+# Data pre-processing
+# currently have OTU table within a phyloseq object
+# need to write ASV sequences to a fasta file
+# do this in R:
+
+library(phyloseq)
+library(Biostrings)
+
+# load unrarefied ps object
+ps <- readRDS("C:/Downloads/MS_Research/Sequencing/Bacteria/ps_16s_clean_nocontrol_tax")
+
+# Extract data from unrarefied phyloseq
+otu_mat <- as(otu_table(ps), "matrix")
+if (!taxa_are_rows(ps)) otu_mat <- t(otu_mat)
+
+# Assuming otu_mat is (rows = sequences, columns = samples)
+
+# Extract ASV sequences (rownames are the sequences)
+asv_seqs <- rownames(otu_mat)
+
+# Create short, consistent IDs for them
+asv_ids <- paste0("ASV", seq_along(asv_seqs))
+
+# Write FASTA of representative sequences
+seqs <- DNAStringSet(asv_seqs)
+names(seqs) <- asv_ids
+writeXStringSet(seqs, filepath = "rep_seqs.fasta")
+
+# Replace rownames in the abundance table with the new ASV IDs
+rownames(otu_mat) <- asv_ids
+
+# Save for PICRUSt2, tsv is tab delimited file
+write.table(otu_mat, file = "asv_table.tsv", sep = "\t", quote = FALSE, col.names = NA)
+
+# move files to HPC to run picrust2
+
+### Run Picrust2
+
+# For HPC: create slurm script
+nano picrust2.slurm
+
+#!/bin/bash
+#SBATCH --job-name=picrust2
+#SBATCH --output=/fs1/scratch/kmg02/Sequencing_Datalogs/picrust2_output.log
+#SBATCH --error=/fs1/scratch/kmg02/Sequencing_Datalogs/picrust2_error.log
+#SBATCH --ntasks=1
+#SBATCH --time=24:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=64G
+#SBATCH --partition=normal
+#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-user=kmg02@nmsu.edu
+
+# load myconda
+module load sstack/main
+module use /fs1/home/kmg02/sstack/rhel_8/modules
+module load conda/myconda
+
+# activate picrust2
+conda activate picrust2
+
+picrust2_pipeline.py \
+  -s rep_seqs.fasta \
+  -i asv_table.tsv \
+  -o picrust2_out \
+  -p 8
+
+sbatch /fs1/scratch/kmg02/Sequencing_Data/slurm/picrust2.slurm
+squeue -j 476876
+# running
