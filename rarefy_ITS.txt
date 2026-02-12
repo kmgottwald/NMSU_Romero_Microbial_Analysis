@@ -1,0 +1,95 @@
+### Rarefy ASV tables ###
+# Prep for diversity analytics
+
+# ITS first:
+library(phyloseq)
+library(dplyr)
+library(tidyverse)
+library(vegan)
+# version 2.7-1
+
+# load UNFILTERED phyloseq object with ASVs and WITHOUT taxa
+ps_ITS <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/ps_clean")
+
+# remove control and microbial standard samples
+controls <- c("6509_201-ITS_S330_F_filt.fastq.gz", "6509_202-ITS_S403_F_filt.fastq.gz")
+ps_no_controls <- prune_samples(!(sample_names(ps_ITS) %in% controls), ps_ITS)
+saveRDS(ps_no_controls, "C:/Downloads/MS_Research/Sequencing/Fungi/ps_decontm_nocontrol.rds")
+
+# extract sample numbers from metadata
+sample_ids <- sample_data(ps_ITS)$Sample_Number
+
+# Extract abundance matrix from the phyloseq object
+OTU1 = as(otu_table(ps_ITS), "matrix")
+
+# Assign sample id numbers as rownames
+rownames(OTU1) <- sample_ids
+
+# Plot with or without labels
+dev.new()
+rarecurve(OTU1, step=100, cex=0.75, las=1, label=FALSE)
+
+# compare sequencing depths
+depths <- sample_sums(ps_no_controls)
+summary(depths)
+# 1st quartile is 40,289, use this? 75% of samples will be retained
+ sample_sums(ps_no_controls)
+ Min.   :  2960             
+ 1st Qu.: 40321             
+ Median : 60276             
+ Mean   : 75938             
+ 3rd Qu.: 93068             
+ Max.   :448275  
+
+# depths of ps_nonfilt_nocontrol
+sample_sums(ps_ITS)
+
+# Sort in increasing order
+sorted_depths <- sort(depths)
+# Show the 10 lowest
+head(sorted_depths, 15)
+#output:
+  191    80    95    57    82    81   128    46   181 
+ 2960  7320  9505 12071 15111 18509 18520 19429 20335 
+  182 
+21590
+
+# try rarefying to 21,590, keep 182, lose the rest
+# ten samples lost in total including 92
+
+# Don't filter low ASVs beforehand
+	# https://pmc.ncbi.nlm.nih.gov/articles/PMC10826360/
+		# suggests that removing rare taxa removes valid data
+	# https://rdrr.io/cran/vegan/man/rarefy.html also does not recommend filtering rare ASVs beforehand
+		# "Removing rare species before rarefaction can also give biased results"
+
+
+# rarefy using phyloseq
+phylo_rarefied <- rarefy_even_depth(
+  ps_no_controls,
+  sample.size = 21590,       
+  rngseed = 123,             # for reproducibility
+  replace = FALSE,           # sampling without replacement
+  verbose = TRUE
+)
+# 9 samples removed and 194 OTUs removed
+
+saveRDS(phylo_rarefied, "C:/Downloads/MS_Research/Sequencing/Fungi/ps_rare_21590.rds")
+
+
+# read in metadata
+metadata <- read.csv("C:/Downloads/MS_Research/Sequencing/Fungi/ITS_metadata.csv")
+
+# rearrange sample number order to match
+metadata <- metadata[match(rownames(rare_phylo_ITS), rownames(metadata)), ]
+
+# check row names match
+all(rownames(metadata) == rownames(rare_phylo_ITS))
+
+#rebuild phyloseq with new rare otu table
+rare_phylo_ITS <- phyloseq(otu_table(rare, taxa_are_rows = FALSE), sample_data(metadata))
+saveRDS(rare_phylo_ITS, "C:/Downloads/MS_Research/Sequencing/Fungi/ps_rarefy_metadata.rds")
+cat(ntaxa(ps_nofilt_cont), "\n\n")
+
+# end result, ps_rarefy_metadata
+
