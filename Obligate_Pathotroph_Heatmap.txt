@@ -1,0 +1,211 @@
+### Make Table with ASV + Sample + Function for ITS Dataset ###
+
+library(phyloseq)
+library(dplyr)
+
+# load original ps object
+ps <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/ps_tax_nonfilt_nocontrols.rds")
+
+# load object with funguild output and metadata joined
+func_meta <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/DAA/function_meta.rds")
+
+
+# Reconstruct ASV sequence map
+
+asv_map <- data.frame(
+  OTU = paste0("ASV", seq_len(ntaxa(ps))),
+  Sequence = taxa_names(ps),
+  stringsAsFactors = FALSE
+)
+
+# Extract taxonomy and attach ASV IDs + sequences
+
+tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
+tax_df$OTU <- paste0("ASV", seq_len(nrow(tax_df)))
+tax_df$Sequence <- taxa_names(ps)
+
+
+# Reduce functional table to one row per ASV
+
+asv_function <- func_meta %>%
+  distinct(OTU, Trophic_Mode2)
+
+# sanity check: each ASV should have only one function
+check_multi_fun <- asv_function %>%
+  count(OTU) %>%
+  filter(n > 1)
+
+stopifnot(nrow(check_multi_fun) == 0)
+
+
+# Build complete table
+
+asv_complete <- asv_function %>%
+  left_join(asv_map, by = "OTU") %>%
+  left_join(tax_df, by = c("OTU", "Sequence"))
+
+# sanity checks
+stopifnot(sum(is.na(asv_complete$Sequence)) == 0)
+
+
+# Join ASV-level info back to sample-level data
+
+asv_sample_function <- func_meta %>%
+  left_join(
+    asv_complete,
+    by = c("OTU", "Trophic_Mode2")
+  )
+
+
+# Final column order
+
+asv_sample_function <- asv_sample_function %>%
+  select(
+    OTU,
+    Sequence,
+    Trophic_Mode2,
+    SampleID,
+    Abundance,
+    Treatment,
+    Time,
+    Replicate,
+    everything()
+  )
+
+
+# Save outputs
+
+saveRDS(
+  asv_sample_function,
+  "C:/Downloads/MS_Research/Sequencing/Fungi/Function/ASV_Sample_Function_Taxonomy.rds"
+)
+
+write.csv(
+  asv_sample_function,
+  "C:/Downloads/MS_Research/Sequencing/Fungi/Function/ASV_Sample_Function_Taxonomy.csv",
+  row.names = FALSE
+)
+
+
+# extract unique obligate pathotrophs
+obl_pathotroph_taxa <- asv_sample_function %>%
+  filter(Trophic_Mode2 == "Obligate pathotroph") %>%
+  distinct(
+    OTU,
+    Sequence,
+    Kingdom, Phylum, Class, Order, Family, Genus, Species
+  ) %>%
+  arrange(Phylum, Genus)
+
+write.csv(
+  obl_pathotroph_taxa,
+  "C:/Downloads/MS_Research/Sequencing/Fungi/Function/obl_pathotroph_taxa.csv",
+  row.names = FALSE
+)
+
+
+### make heatmap showing obligate pathotroph abundance within specific treatments
+# to assess what ASVs mainly comprise this trophic mode
+# as well as what taxonomy corresponds to these ASVs
+
+asv_sample_function <- readRDS("C:/Downloads/MS_Research/Sequencing/Fungi/Function/ASV_Sample_Function_Taxonomy.rds")
+
+library(ggplot2)
+library(scales)
+library(dplyr)
+
+obl_df <- asv_sample_function %>%
+  filter(Trophic_Mode2 == "Obligate pathotroph") %>%
+  group_by(SampleID) %>%
+  mutate(RelAbundance = Abundance / sum(Abundance)) %>%
+  ungroup()
+
+# top asvs at all times
+top_asvs <- obl_df %>% 
+group_by(OTU) %>% 
+summarise(TotalAbundance = sum(Abundance)) %>% 
+top_n(5, TotalAbundance) %>% pull(OTU)
+
+## HXD
+# just time 12
+top_asvs_hxd_time12 <- obl_df %>%
+  filter(Time == 12, Treatment == "hxd") %>% 
+  group_by(OTU) %>%
+  summarise(TotalAbundance = sum(Abundance), .groups = "drop") %>%
+  top_n(5, TotalAbundance) %>%
+  pull(OTU)
+
+obl_summary_hxd <- obl_df %>%
+  filter(OTU %in% top_asvs_hxd_time12, Treatment == "hxd") %>%
+  group_by(OTU, Time) %>%
+  summarise(
+    MeanRelAbundance = mean(RelAbundance, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+## HEAT
+# top ASVs in general (avg across time)
+top_asvs_heat <- obl_df %>%
+  filter(Treatment == "heat") %>% 
+  group_by(OTU) %>%
+  summarise(TotalAbundance = sum(Abundance), .groups = "drop") %>%
+  top_n(5, TotalAbundance) %>%
+  pull(OTU)
+
+obl_summary_heat <- obl_df %>%
+  filter(OTU %in% top_asvs_heat, Treatment == "heat") %>%
+  group_by(OTU, Time) %>%
+  summarise(
+    MeanRelAbundance = mean(RelAbundance, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+
+library(ggplot2)
+library(scales)
+
+
+ob_path_hxd <- ggplot(obl_summary_hxd, aes(x = factor(Time), y = OTU, fill = MeanRelAbundance)) +
+  geom_tile(color = "white") +
+  scale_fill_viridis_c(option = "D", labels = scales::percent_format()) +
+  labs(
+    x = "Time (Months)",
+    y = "ASV ID",
+    fill = "Relative Abundance\nof Obligate Pathotrophs",
+    title = "Top 5 Obligate Pathotrophs in HXD over Time"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    axis.text.y = element_text(size = 8),
+    axis.text.x = element_text(size = 12, angle = 45, hjust = 1),
+    strip.text = element_text(size = 12),
+    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
+    legend.position = "right"
+  )
+
+ggsave("C:/Downloads/MS_Research/Sequencing/Fungi/Figures/ob_path_heatmap_5.jpeg", ob_path_hxd, 
+       width = 8, height = 4, dpi = 300, bg = "white")
+
+ob_path_heat <- ggplot(obl_summary_heat, aes(x = factor(Time), y = OTU, fill = MeanRelAbundance)) +
+  geom_tile(color = "white") +
+  scale_fill_viridis_c(option = "D", labels = scales::percent_format()) +
+  labs(
+    x = "Time (Months)",
+    y = "ASV ID",
+    fill = "Mean Relative Abundance\nof Obligate Pathotrophs",
+    title = "Top 5 Obligate Pathotrophs in Heat over Time"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    axis.text.y = element_text(size = 8),
+    axis.text.x = element_text(size = 12, angle = 45, hjust = 1),
+    strip.text = element_text(size = 12),
+    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
+    legend.position = "right"
+  )
+
+ggsave("C:/Downloads/MS_Research/Sequencing/Fungi/Figures/ob_path_topASV_heat.jpeg", ob_path_heat, 
+       width = 8, height = 4, dpi = 300, bg = "white")
+
+
+# for context, there are 19 genuses of obligate pathotrophs
