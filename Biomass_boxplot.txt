@@ -1,0 +1,167 @@
+### Biomass Boxplots ###
+
+# Load data
+Biomass_Data <- read.csv(
+  "C:/Downloads/MS_Research/Total_Biomass_Stats/Total_Biomass_Data2.csv",
+  header = TRUE,
+  colClasses = c("factor", "factor", "factor", "numeric", "factor")
+)
+
+# bacterial biomass data
+Biomass_Data <- read.csv(
+"C:/Downloads/MS_Research/Bacteria_Stats/Bacteria_Concentration_Data2.csv",
+  header = TRUE,
+  colClasses = c("factor", "factor", "factor", "numeric", "factor")
+)
+
+# rerun code for total biomass and bacterial biomass data separately
+
+# set contrasts for type III ANOVA
+options(contrasts = c("contr.sum", "contr.poly"))
+
+# linear model
+lm_model <- lm(Abundance ~ Treatment*Time, data = Biomass_Data)
+summary(lm_model)
+
+# ANOVA and pairwise comparisons
+library(car)
+Anova(lm_model, type = "III")
+
+# total out:
+Anova Table (Type III tests)
+
+Response: Abundance
+                Sum Sq Df  F value    Pr(>F)    
+(Intercept)    7269428  1 228.9043 < 2.2e-16 ***
+Treatment       814587  3   8.5501 0.0001655 ***
+Time            239158  4   1.8827 0.1323474    
+Treatment:Time 1094006 12   2.8707 0.0060891 ** 
+Residuals      1270300 40                       
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+
+# bact out:
+Anova Table (Type III tests)
+
+Response: Abundance
+               Sum Sq Df F value    Pr(>F)    
+(Intercept)     37893  1 54.5567 5.466e-09 ***
+Treatment       15219  3  7.3041 0.0005115 ***
+Time             3284  4  1.1819 0.3334219    
+Treatment:Time  11179 12  1.3413 0.2345962    
+Residuals       27782 40                      
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+
+
+
+library(emmeans)
+emm <- emmeans(lm_model, ~ Treatment)
+pairwise_results <- pairs(emm, adjust = "tukey")
+print(pairwise_results)
+
+# total out:
+contrast          estimate   SE df t.ratio p.value
+ control - drought    153.1 65.1 40   2.353  0.1031
+ control - heat       316.0 65.1 40   4.857  0.0001
+ control - hxd        232.6 65.1 40   3.574  0.0050
+ drought - heat       162.9 65.1 40   2.503  0.0747
+ drought - hxd         79.4 65.1 40   1.221  0.6177
+ heat - hxd           -83.5 65.1 40  -1.283  0.5789
+
+# Bact out:
+ contrast          estimate   SE df t.ratio p.value
+ control - drought   32.926 9.62 40   3.422  0.0076
+ control - heat      41.451 9.62 40   4.307  0.0006
+ control - hxd       33.455 9.62 40   3.477  0.0065
+ drought - heat       8.525 9.62 40   0.886  0.8121
+ drought - hxd        0.529 9.62 40   0.055  0.9999
+ heat - hxd          -7.996 9.62 40  -0.831  0.8395
+
+
+# Degrees-of-freedom method: kenward-roger 
+# P value adjustment: tukey method for comparing a family of 4 estimates 
+
+
+# Group letters
+library(multcompView)
+letters_df <- multcomp::cld(emm, Letters = letters, adjust = "tukey")
+letters_df <- as.data.frame(letters_df)
+
+# Position letters above boxes
+max_y <- max(Biomass_Data$Abundance, na.rm = TRUE)
+letters_plot <- data.frame(
+  Treatment = letters_df$Treatment,
+  Letters = letters_df$.group,
+  y_pos = max_y * 1.05    # 7% above tallest box
+)
+
+library(scales)
+
+# Plot
+biomass_boxplot <- ggplot(Biomass_Data, aes(x = Treatment, y = Abundance, fill = Treatment)) +
+  # Boxplot and data points
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.2, alpha = 0.7, size = 2, color = "black") +
+  
+  # Mean diamond
+  stat_summary(fun = mean, geom = "point", shape = 18, size = 2, color = "lightgray") +
+  
+  # Styling and titles
+  theme_linedraw() +
+  labs(
+  title = "Microbial Biomass by Treatment",
+  x = "Treatment",
+  y = expression(PLFA~"(ng"^{-1}*")")
+) +
+  theme(
+    plot.title = element_text(size = 20, face = "bold", hjust = 0.5),
+    axis.title = element_text(size = 16, face = "bold"),
+    axis.text = element_text(size = 16, face = "bold", colour = "black"),
+    legend.position = "none"  # remove legend
+  ) +
+  
+  # Y-axis formatting
+  scale_y_continuous(labels = number_format(accuracy = 0.001)) +
+  
+  # Significance letters
+  geom_text(
+    data = letters_plot,
+    aes(x = Treatment, y = y_pos, label = Letters),
+    vjust = 0,
+    hjust = .5,
+    size = 5,
+    fontface = "bold"
+  ) +
+  
+  # Custom fill colors
+  scale_fill_manual(
+    values = c(
+      "control" = "#009E73",
+      "heat" = "#D55E00",
+      "drought" = "#F0E442",
+      "hxd" = "#CC79A7"
+    )
+  )
+
+
+# Original colors:
+ #     "control" = "#6aa84f",
+ #     "heat" = "#cc0000",
+ #     "drought" = "#f1c232",
+ #     "hxd" = "#e69138"
+
+# Display the plot
+dev.new()
+biomass_boxplot
+
+ggsave(
+  "bact_box_colorblind.jpeg",
+  plot = biomass_boxplot,
+  width = 8,
+  height = 5.5,
+  dpi = 300,
+)
+
+
