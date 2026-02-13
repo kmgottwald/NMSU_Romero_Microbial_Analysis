@@ -1,0 +1,203 @@
+### Rarefy 16s ASV table ###
+# Prep ASV table for diversity metrics
+# Working in HPC
+
+# make R script:
+nano seqdepth_16s.R
+
+# start R-script
+library(phyloseq)
+library(vegan)
+
+# first, clean ASV table of archaea
+## remove unknowns and archaea, keep only bacteria
+
+# load ps object, control reads have been cleaned using decontam
+phylo_clean <- readRDS("/fs1/scratch/kmg02/Sequencing_Data/clean_ASV/ps_16s_clean.rds")
+phylo_clean # check
+
+# Load taxonomy table
+taxa_16s <- readRDS("/fs1/scratch/kmg02/Sequencing_Data/DADA2/output/16S/taxa_16s.rds")
+
+# Make sure taxonomy is a matrix for phyloseq
+taxa_16s <- as.matrix(taxa_16s)
+
+# Subset taxonomy to only ASVs present in the phyloseq object
+otu_ids <- taxa_names(phylo_clean)
+taxa_16s_filtered <- taxa_16s[rownames(taxa_16s) %in% otu_ids, , drop = FALSE]
+
+# Check taxa and seq table match in both directions
+all_match <- all(otu_ids %in% rownames(taxa_16s_filtered)) &&
+             all(rownames(taxa_16s_filtered) %in% otu_ids)
+
+if (!all_match) {
+  stop("❌ OTU IDs and taxonomy IDs do not match perfectly!")
+}
+
+# Attach taxonomy to ps object
+phylo_clean <- merge_phyloseq(phylo_clean, tax_table(taxa_16s_filtered))
+
+# prune non-bacteria taxa
+bac <- subset_taxa(phylo_clean, Kingdom == "Bacteria")
+phylo <- prune_taxa(c(taxa_names(bac)), phylo_clean) 
+phylo	# check
+
+# need to remove 201 and 202 (control and standard)
+controls <- c("201", "202")
+ps_nocontrol <- prune_samples(!(sample_names(phylo) %in% controls), phylo)
+
+# save ps object w/ non-bacteria and controls removed
+saveRDS(ps_nocontrol, file = "/fs1/scratch/kmg02/Sequencing_Data/clean_ASV/16s_clean_nocontrol.rds")
+
+# check column names of metadata
+colnames(sample_data(ps_nocontrol))
+
+# extract sample numbers from metadata
+sample_ids <- sample_data(ps_nocontrol)$Sample_Number
+
+# visualize rarefaction curve
+# need to save file output
+# Extract abundance matrix from the phyloseq object
+OTU1 = as(otu_table(ps_nocontrol), "matrix")
+# Assign sample id numbers as rownames
+rownames(OTU1) <- sample_ids
+# plot
+pdf("/fs1/scratch/kmg02/Sequencing_Data/16s_statistics/rarefaction_curve.pdf", width = 8, height = 6)
+rarecurve(OTU1, step=100, cex=0.75, las=1, label=TRUE)
+dev.off()
+
+# compare sequencing depths
+depths <- as.data.frame(sample_sums(ps_nocontrol))
+colnames(depths) <- "SeqDepth"
+
+# add sample names as a column
+depths$SampleID <- rownames(depths)
+
+# sort by sequencing depth (ascending)
+depths_sorted <- depths[order(depths$SeqDepth), ]
+
+# take the 10 lowest
+lowest10 <- head(depths_sorted, 10)
+
+# save summary stats
+sink("/fs1/scratch/kmg02/Sequencing_Data/16s_statistics/sequencing_depth_summary.txt")
+cat("Summary of sequencing depths:\n")
+print(summary(depths$SeqDepth))
+cat("\n10 samples with lowest sequencing depth:\n")
+print(lowest10)
+sink()
+
+# also save the raw depth table and lowest10 as CSV
+write.csv(depths_sorted, "/fs1/scratch/kmg02/Sequencing_Data/16s_statistics/sequencing_depths.csv")
+write.csv(lowest10, "/fs1/scratch/kmg02/Sequencing_Data/16s_statistics/lowest10_sequencing_depths.csv")
+
+print("End of R script")
+
+
+### Run job on HPC ###
+# Create slurm script:
+nano seqdepth_16s.slurm
+
+#!/bin/bash
+#SBATCH --job-name=seqdepth_16s
+#SBATCH --output=/fs1/scratch/kmg02/Sequencing_Data/logs/seqdepth_16s_output.log
+#SBATCH --error=/fs1/scratch/kmg02/Sequencing_Data/logs/seqdepth_16s_error.log
+#SBATCH --ntasks=1
+#SBATCH --time=4:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
+#SBATCH --partition=normal
+#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-user=kmg02@nmsu.edu
+
+# Load personal conda
+module load sstack/main
+module use /fs1/home/kmg02/sstack/rhel_8/modules
+module load conda/myconda
+
+# Activate R environment and run Rscript
+conda activate r_env_compatible 
+Rscript /fs1/scratch/kmg02/Sequencing_Data/16s_statistics/seqdepth_16s.R
+
+sbatch seqdepth_16s.slurm
+squeue -j 415611
+
+
+
+
+
+
+
+### RAREFY 16S ###
+
+# make R-script
+nano rarefy_16s.R
+
+# Start r-script
+library(phyloseq)
+library(vegan)
+
+# load ps object (only bacteria, no contaminants)
+ps_16s <- readRDS("/fs1/scratch/kmg02/Sequencing_Data/clean_ASV/16s_clean_taxa.rds")
+ps_16s	#check number of ASVs
+
+# rarefy w/ phyloseq
+rare_16s <- rarefy_even_depth(
+  ps_16s,
+  sample.size = 42766,       
+  rngseed = 123,             # for reproducibility
+  replace = FALSE,           # sampling without replacement
+  verbose = TRUE
+)
+
+rare_16s	#check number of ASVs, 4 samples should be already be removed including 202, still need to remove 201
+
+# need to check what 201 is named
+print(sample_names(rare_16s))
+
+# save rarefied ps object
+saveRDS(rare_16s, file = "/fs1/scratch/kmg02/Sequencing_Data/16s_statistics/rarefied_16s.rds")
+
+# End r-script
+
+
+### Run job on HPC ###
+# Create slurm script:
+nano rarefy_16s.slurm
+
+#!/bin/bash
+#SBATCH --job-name=rarefy_16s
+#SBATCH --output=/fs1/scratch/kmg02/Sequencing_Data/logs/rarefy_16s_output.log
+#SBATCH --error=/fs1/scratch/kmg02/Sequencing_Data/logs/rarefy_16s_error.log
+#SBATCH --ntasks=1
+#SBATCH --time=4:00:00
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=32G
+#SBATCH --partition=normal
+#SBATCH --mail-type=END,FAIL
+#SBATCH --mail-user=kmg02@nmsu.edu
+
+# Load personal conda
+module load sstack/main
+module use /fs1/home/kmg02/sstack/rhel_8/modules
+module load conda/myconda
+
+# Activate R environment and run Rscript
+conda activate r_env_compatible 
+Rscript /fs1/scratch/kmg02/Sequencing_Data/16s_statistics/Rscripts/rarefy_16s.R
+
+sbatch rarefy_16s.slurm
+squeue -j 415828
+
+# success: 4 samples removed and 2036 OTUs removed
+# 51917 taxa were present after decontam/non-bacterial removal
+# 49881 taxa remaining after rarefying
+
+
+
+
+
+
+
+
+
